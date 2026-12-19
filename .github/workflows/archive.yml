@@ -1,0 +1,70 @@
+name: Archive and publish
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"   # lunes 03:00 UTC
+  push:
+    paths: [urls.txt]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t archivebox-ci .
+
+      - name: Restore ArchiveBox data cache
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: archivebox-data-${{ github.run_id }}
+          restore-keys: |
+            archivebox-data-
+
+      - name: Create volume
+        run: |
+          mkdir -p data
+          cp urls.txt data/urls.txt
+          sudo chown -R 911:911 data
+
+      - name: Archive
+        run: |
+          docker run --rm --shm-size=1g \
+            -e PUID=911 -e PGID=911 \
+            -v "$PWD/data:/data" archivebox-ci
+
+      - name: Build static site
+        run: |
+          sudo chown -R "$USER":"$USER" data
+          mkdir site
+          cp data/index.html site/
+          cp -r data/archive data/static site/ 2>/dev/null || true
+          cp -r data/export site/
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: archive
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
